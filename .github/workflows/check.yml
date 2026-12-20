@@ -1,0 +1,93 @@
+# Every 5 minutes: ask pushto.host how it is, keep the answer, publish the page.
+#
+# This runs on GitHub's machines on purpose. pushto lives on one server, and a
+# status page on that server would go down with the thing it reports on.
+#
+# State lives on the `data` branch as ONE commit that each run amends, so the
+# repo stays small. Once a day, when a utc day completes, uptime.json on main
+# gets an ordinary commit: a public record by day, and the repository activity
+# that keeps GitHub from switching off this schedule (it does that to public
+# repos after 60 quiet days).
+name: check
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# One run at a time; a late run waits instead of racing the state.
+concurrency:
+  group: check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/checkout@v5
+        with:
+          ref: data
+          path: state
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: test
+        run: node --test test/
+
+      - name: check
+        env:
+          SITE_URLS: ${{ secrets.SITE_URLS }}
+        run: |
+          export NOTICE_AT="$(git log -1 --format=%cI -- notice.txt)"
+          node run.mjs state/state.json _site
+
+      - name: keep the state
+        working-directory: state
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state.json
+          git commit -q --amend --no-edit --reset-author
+          git push -q -f origin HEAD:data
+
+      - name: record finished days
+        run: |
+          node -e '
+            const fs = require("fs");
+            const s = JSON.parse(fs.readFileSync("state/state.json", "utf8"));
+            const today = new Date().toISOString().slice(0, 10);
+            const days = Object.fromEntries(Object.entries(s.days).filter(([d]) => d < today).sort());
+            fs.writeFileSync("uptime.json", JSON.stringify(days, null, 2) + "\n");
+          '
+          if [ -n "$(git status --porcelain uptime.json)" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add uptime.json
+            git commit -q -m "uptime through $(date -u -d yesterday +%F)"
+            git pull -q --rebase origin main
+            git push -q origin HEAD:main
+          fi
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
