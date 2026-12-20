@@ -24,7 +24,7 @@ split paragraphs.
 
 ## where things live
 
-- `run.mjs`: one round (check, keep, draw). `lib/`: the logic, `test/`: its tests (`node --test test/`).
+- `run.mjs`: one round (check, keep, draw). `lib/`: the logic, `test/`: its tests (`node --test test/*.test.mjs`).
 - the `data` branch: `state.json`, one commit that every run amends.
 - `uptime.json` on main: share of checks answered, per service, per finished utc day.
 - `status.json` on the site: the page's numbers for scripts and agents.

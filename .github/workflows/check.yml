@@ -49,7 +49,7 @@ jobs:
           node-version: 22
 
       - name: test
-        run: node --test test/
+        run: node --test test/*.test.mjs
 
       - name: check
         env:
