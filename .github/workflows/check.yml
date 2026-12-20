@@ -3,21 +3,29 @@
 # This runs on GitHub's machines on purpose. pushto lives on one server, and a
 # status page on that server would go down with the thing it reports on.
 #
+# The 5 minutes come from a chain, not from the schedule: each run starts the
+# next one 5 minutes after it began. GitHub's own timer proved too loose to
+# lean on (on 12-20 it fired once in nine hours on this new repo). The schedule
+# stays as the backstop that restarts the chain if a run ever fails to hand
+# on. Only one run goes at a time and GitHub keeps one waiting at most, so
+# extra starts fold into the same chain instead of stacking up.
+#
 # State lives on the `data` branch as ONE commit that each run amends, so the
 # repo stays small. Once a day, when a utc day completes, uptime.json on main
 # gets an ordinary commit: a public record by day, and the repository activity
-# that keeps GitHub from switching off this schedule (it does that to public
+# that keeps GitHub from switching off the schedule (it does that to public
 # repos after 60 quiet days).
 name: check
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
 
 permissions:
+  actions: write
   contents: write
   pages: write
   id-token: write
@@ -30,11 +38,14 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - name: note the start
+        run: echo "ROUND_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -91,3 +102,14 @@ jobs:
 
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # Runs even when a step above failed, so one bad round never ends the chain.
+      - name: start the next round 5 minutes after this one began
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          left=$(( 300 - ( $(date +%s) - ROUND_STARTED ) ))
+          if [ "$left" -gt 0 ]; then sleep "$left"; fi
+          gh workflow run check.yml -R "$REPO" --ref main
